@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neural Network: Live Training</title>
+<style>
+  :root {
+    --bg: #000;
+    --panel: #0a0d10;
+    --line: #1c2329;
+    --text: #e8eef2;
+    --muted: #7d8a94;
+    --cyan: #3ee6ff;
+    --orange: #ff8a3d;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { display: grid; grid-template-columns: 1fr 340px; grid-template-rows: auto 1fr; height: 100vh; }
+  header { grid-column: 1 / -1; padding: 14px 22px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+  header p { margin: 0; color: var(--muted); font-size: 13px; }
+  #stage { position: relative; min-height: 0; }
+  #net { width: 100%; height: 100%; display: block; }
+  aside { border-left: 1px solid var(--line); background: var(--panel); padding: 18px;
+    overflow-y: auto; display: flex; flex-direction: column; gap: 18px; }
+  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted);
+    margin: 0 0 8px; font-weight: 600; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .stat { background: #000; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  .stat b { display: block; font: 600 18px ui-monospace, Menlo, monospace; color: var(--cyan); }
+  .stat span { font-size: 11px; color: var(--muted); }
+  canvas.small { width: 100%; background: #000; border: 1px solid var(--line); border-radius: 6px; display: block; }
+  .row { display: flex; gap: 8px; }
+  button, select { font: inherit; font-size: 13px; background: #000; color: var(--text);
+    border: 1px solid #2b353d; border-radius: 6px; padding: 8px 12px; cursor: pointer; }
+  button:hover, select:hover { border-color: var(--cyan); }
+  button.primary { background: var(--cyan); color: #000; border-color: var(--cyan); font-weight: 600; flex: 1; }
+  select { width: 100%; }
+  label { font-size: 13px; color: var(--muted); display: flex; justify-content: space-between; }
+  label output { color: var(--cyan); font-family: ui-monospace, monospace; }
+  input[type=range] { width: 100%; accent-color: var(--cyan); }
+  .legend { font-size: 12px; color: var(--muted); line-height: 1.7; }
+  .legend i { display: inline-block; width: 18px; height: 2px; vertical-align: middle; margin-right: 6px; }
+  #tip { position: absolute; pointer-events: none; background: rgba(0,0,0,.92); border: 1px solid var(--cyan);
+    border-radius: 6px; padding: 8px 10px; font: 12px ui-monospace, Menlo, monospace; color: var(--text);
+    display: none; white-space: pre; }
+  @media (max-width: 820px) {
+    body { grid-template-columns: 1fr; grid-template-rows: auto 55vh auto; height: auto; }
+    aside { border-left: 0; border-top: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Neural Network: live training</h1>
+  <p>Lines = weights (moti line = mazboot connection). Numbers = neuron ki activation. Kisi node par mouse le jayein.</p>
+</header>
+
+<div id="stage">
+  <canvas id="net"></canvas>
+  <div id="tip"></div>
+</div>
+
+<aside>
+  <section>
+    <h2>Progress</h2>
+    <div class="stats">
+      <div class="stat"><b id="epoch">0</b><span>epoch</span></div>
+      <div class="stat"><b id="loss">-</b><span>loss</span></div>
+      <div class="stat"><b id="acc">-</b><span>accuracy</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Network kya soch raha hai</h2>
+    <canvas id="map" class="small" width="300" height="300"></canvas>
+    <p class="legend">Dots = asal data. Background = network ka andaza
+      (<span style="color:var(--cyan)">cyan</span> = class 1, <span style="color:var(--orange)">orange</span> = class 0).</p>
+  </section>
+
+  <section>
+    <h2>Loss (ghalti) over time</h2>
+    <canvas id="chart" class="small" width="300" height="110"></canvas>
+  </section>
+
+  <section>
+    <h2>Controls</h2>
+    <div class="row" style="margin-bottom:10px">
+      <button id="play" class="primary">Pause</button>
+      <button id="step">Step</button>
+      <button id="reset">Reset</button>
+    </div>
+    <label style="margin-bottom:4px">Dataset</label>
+    <select id="dataset" style="margin-bottom:12px">
+      <option value="circle">Circle (andar / bahar)</option>
+      <option value="xor">XOR (chaar kone)</option>
+      <option value="spiral">Spiral (mushkil)</option>
+    </select>
+    <label>Learning rate <output id="lrOut">0.30</output></label>
+    <input id="lr" type="range" min="0.01" max="1" step="0.01" value="0.3">
+    <label>Hidden neurons per layer <output id="hOut">6</output></label>
+    <input id="hidden" type="range" min="2" max="8" step="1" value="6">
+  </section>
+
+  <section class="legend">
+    <h2>Legend</h2>
+    <div><i style="background:#fff"></i>positive weight</div>
+    <div><i style="background:#ff8a3d"></i>negative weight</div>
+    <div><span style="color:var(--cyan)">0.83</span> &nbsp;neuron activation (sample point ke liye)</div>
+  </section>
+</aside>
+
+<script>
+// =====================================================================
+// 1) Chhota sa neural network (JavaScript mein, Python wale jaisa hi)
+//    tanh hidden layers + sigmoid output, binary cross-entropy loss
+// =====================================================================
+class Net {
+  constructor(sizes) {
+    this.sizes = sizes;
+    this.W = []; this.b = [];
+    for (let l = 0; l < sizes.length - 1; l++) {
+      const scale = Math.sqrt(1 / sizes[l]);
+      this.W.push(Array.from({ length: sizes[l] }, () =>
+        Array.from({ length: sizes[l + 1] }, () => randn() * scale)));
+      this.b.push(new Array(sizes[l + 1]).fill(0));
+    }
+  }
+  // Forward pass: har layer ki activations wapas deta hai
+  forward(x) {
+    const acts = [x];
+    for (let l = 0; l < this.W.length; l++) {
+      const prev = acts[l], out = [];
+      const last = l === this.W.length - 1;
+      for (let j = 0; j < this.sizes[l + 1]; j++) {
+        let z = this.b[l][j];
+        for (let i = 0; i < prev.length; i++) z += prev[i] * this.W[l][i][j];
+        out.push(last ? 1 / (1 + Math.exp(-z)) : Math.tanh(z));
+      }
+      acts.push(out);
+    }
+    return acts;
+  }
+  // Ek epoch: poore data par forward + backprop + gradient descent
+  trainEpoch(data, lr) {
+    const gW = this.W.map(m => m.map(r => r.map(() => 0)));
+    const gb = this.b.map(v => v.map(() => 0));
+    let loss = 0, correct = 0;
+    for (const { x, y } of data) {
+      const acts = this.forward(x);
+      const p = acts[acts.length - 1][0];
+      loss += -(y * Math.log(p + 1e-9) + (1 - y) * Math.log(1 - p + 1e-9));
+      if ((p > 0.5 ? 1 : 0) === y) correct++;
+      // Backprop: output ki ghalti
+      let delta = [p - y];
+      for (let l = this.W.length - 1; l >= 0; l--) {
+        const a = acts[l];
+        for (let i = 0; i < a.length; i++)
+          for (let j = 0; j < delta.length; j++) gW[l][i][j] += a[i] * delta[j];
+        for (let j = 0; j < delta.length; j++) gb[l][j] += delta[j];
+        if (l > 0) {
+          const nd = [];
+          for (let i = 0; i < a.length; i++) {
+            let s = 0;
+            for (let j = 0; j < delta.length; j++) s += this.W[l][i][j] * delta[j];
+            nd.push(s * (1 - a[i] * a[i])); // tanh derivative
+          }
+          delta = nd;
+        }
+      }
+    }
+    const n = data.length;
+    for (let l = 0; l < this.W.length; l++) {
+      for (let i = 0; i < this.W[l].length; i++)
+        for (let j = 0; j < this.W[l][i].length; j++) this.W[l][i][j] -= lr * gW[l][i][j] / n;
+      for (let j = 0; j < this.b[l].length; j++) this.b[l][j] -= lr * gb[l][j] / n;
+    }
+    return { loss: loss / n, acc: correct / n };
+  }
+  predict(x) { const a = this.forward(x); return a[a.length - 1][0]; }
+}
+
+let seed = 7;
+function rand() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
+function randn() { return Math.sqrt(-2 * Math.log(rand() + 1e-12)) * Math.cos(2 * Math.PI * rand()); }
+
+// =====================================================================
+// 2) Datasets (sab points -1..1 ke beech)
+// =====================================================================
+function makeData(kind) {
+  const d = [];
+  if (kind === "circle") {
+    for (let i = 0; i < 200; i++) {
+      const x = [rand() * 2 - 1, rand() * 2 - 1];
+      d.push({ x, y: x[0] ** 2 + x[1] ** 2 < 0.36 ? 1 : 0 });
+    }
+  } else if (kind === "xor") {
+    for (let i = 0; i < 200; i++) {
+      const x = [rand() * 2 - 1, rand() * 2 - 1];
+      d.push({ x, y: x[0] * x[1] > 0 ? 1 : 0 });
+    }
+  } else {
+    for (let c = 0; c < 2; c++)
+      for (let i = 0; i < 100; i++) {
+        const r = i / 100 * 0.9 + 0.05, t = i / 100 * 3.5 + c * Math.PI;
+        d.push({ x: [r * Math.sin(t) + (rand() - .5) * .08, r * Math.cos(t) + (rand() - .5) * .08], y: c });
+      }
+  }
+  return d;
+}
+
+// =====================================================================
+// 3) State + controls
+// =====================================================================
+const $ = id => document.getElementById(id);
+let net, data, epoch, history, running = true, last = { loss: NaN, acc: NaN };
+let sampleIdx = 0;
+
+function reset() {
+  seed = 7 + Math.floor(Math.random() * 1000);
+  const h = +$("hidden").value;
+  net = new Net([2, h, h, 1]);
+  data = makeData($("dataset").value);
+  epoch = 0; history = []; last = { loss: NaN, acc: NaN };
+  layoutNodes();
+}
+$("play").onclick = () => { running = !running; $("play").textContent = running ? "Pause" : "Play"; };
+$("step").onclick = () => { trainSteps(1); };
+$("reset").onclick = reset;
+$("dataset").onchange = reset;
+$("lr").oninput = e => $("lrOut").value = (+e.target.value).toFixed(2);
+$("hidden").oninput = e => { $("hOut").value = e.target.value; reset(); };
+
+function trainSteps(k) {
+  for (let i = 0; i < k; i++) {
+    last = net.trainEpoch(data, +$("lr").value);
+    epoch++;
+    if (epoch % 2 === 0) history.push(last.loss);
+    if (history.length > 400) history = history.filter((_, i) => i % 2 === 0);
+  }
+}
+
+// =====================================================================
+// 4) Drawing: network (black bg, white curves, cyan labels)
+// =====================================================================
+const cv = $("net"), ctx = cv.getContext("2d");
+let W = 0, H = 0, nodes = [], hover = null;
+const DPR = window.devicePixelRatio || 1;
+
+function resize() {
+  const r = cv.parentElement.getBoundingClientRect();
+  W = r.width; H = r.height;
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  layoutNodes();
+}
+window.addEventListener("resize", resize);
+
+function layoutNodes() {
+  if (!net || !W) return;
+  const L = net.sizes.length, padL = Math.max(100, W * 0.1), padR = 150, padY = 60;
+  nodes = net.sizes.map((n, l) => Array.from({ length: n }, (_, i) => ({
+    x: padL + (W - padL - padR) * l / (L - 1),
+    y: n === 1 ? H / 2 : padY + (H - 2 * padY) * (i + 0.5) / n,
+    l, i
+  })));
+}
+
+const names = ["x₁", "x₂"];
+let t0 = performance.now();
+
+function drawNet(now) {
+  ctx.clearRect(0, 0, W, H);
+  const t = (now - t0) / 1000;
+  // Ek sample point chun kar uski activations dikhayein
+  if (Math.floor(t * 0.5) !== sampleIdx) sampleIdx = Math.floor(t * 0.5);
+  const sample = data[(sampleIdx * 37) % data.length];
+  const acts = net.forward(sample.x);
+
+  // Connections: bezier curves
+  for (let l = 0; l < net.W.length; l++) {
+    for (let i = 0; i < nodes[l].length; i++) {
+      for (let j = 0; j < nodes[l + 1].length; j++) {
+        const a = nodes[l][i], b = nodes[l + 1][j], w = net.W[l][i][j];
+        const mx = (a.x + b.x) / 2;
+        const highlighted = hover && ((hover.l === l && hover.i === i) || (hover.l === l + 1 && hover.i === j));
+        const strength = Math.min(1, Math.abs(w) / 2);
+        ctx.strokeStyle = w >= 0
+          ? `rgba(255,255,255,${0.08 + strength * 0.75})`
+          : `rgba(255,138,61,${0.08 + strength * 0.75})`;
+        ctx.lineWidth = 0.4 + strength * 3.6 + (highlighted ? 1.5 : 0);
+        if (hover && !highlighted) ctx.strokeStyle = "rgba(255,255,255,0.04)";
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.bezierCurveTo(mx, a.y, mx, b.y, b.x, b.y);
+        ctx.stroke();
+
+        // Signal pulse: chhota sa dot jo connection par chalta hai
+        const flow = Math.abs(acts[l][i] * w);
+        if (running && flow > 0.3) {
+          const p = (t * 0.6 + (i * 7 + j * 13) / 50) % 1;
+          const q = 1 - p;
+          const px = q*q*q*a.x + 3*q*q*p*mx + 3*q*p*p*mx + p*p*p*b.x;
+          const py = q*q*q*a.y + 3*q*q*p*a.y + 3*q*p*p*b.y + p*p*p*b.y;
+          ctx.fillStyle = "rgba(62,230,255,0.9)";
+          ctx.beginPath(); ctx.arc(px, py, 1.6, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+  }
+
+  // Nodes + cyan labels
+  ctx.font = "12px ui-monospace, Menlo, monospace";
+  for (const layer of nodes) for (const n of layer) {
+    const a = acts[n.l][n.i];
+    const r = n.l === 0 || n.l === nodes.length - 1 ? 12 : 9;
+    ctx.fillStyle = "#000";
+    ctx.strokeStyle = hover === n ? "#3ee6ff" : "#fff";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Andar ka glow = activation ki taaqat
+    ctx.fillStyle = `rgba(62,230,255,${Math.min(1, Math.abs(a)) * 0.85})`;
+    ctx.beginPath(); ctx.arc(n.x, n.y, r - 3, 0, Math.PI * 2); ctx.fill();
+
+    ctx.fillStyle = "#3ee6ff";
+    const label = a.toFixed(2);
+    if (n.l === 0) {
+      ctx.textAlign = "right"; ctx.fillText(`${names[n.i]} = ${label}`, n.x - r - 8, n.y + 4);
+    } else if (n.l === nodes.length - 1) {
+      ctx.textAlign = "left";
+      ctx.fillText(`output = ${label}`, n.x + r + 8, n.y - 4);
+      ctx.fillStyle = "#7d8a94";
+      ctx.fillText(`sahi jawab = ${sample.y}`, n.x + r + 8, n.y + 12);
+    } else {
+      ctx.textAlign = "center"; ctx.fillText(label, n.x, n.y - r - 7);
+    }
+  }
+
+  // Layer titles
+  ctx.fillStyle = "#7d8a94"; ctx.textAlign = "center";
+  ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
+  const titles = ["INPUT", "HIDDEN 1", "HIDDEN 2", "OUTPUT"];
+  nodes.forEach((layer, l) => ctx.fillText(titles[l] || "", layer[0].x, 30));
+}
+
+// Hover tooltip
+cv.addEventListener("mousemove", e => {
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  hover = null;
+  for (const layer of nodes) for (const n of layer)
+    if ((n.x - mx) ** 2 + (n.y - my) ** 2 < 15 ** 2) hover = n;
+  const tip = $("tip");
+  if (!hover) { tip.style.display = "none"; return; }
+  const n = hover;
+  let txt = n.l === 0 ? `Input ${names[n.i]}\nData ka ek coordinate`
+    : `Layer ${n.l}, neuron ${n.i + 1}\nbias = ${net.b[n.l - 1][n.i].toFixed(3)}\n` +
+      `incoming weights:\n` + net.W[n.l - 1].map((row, k) => `  ${k + 1}: ${row[n.i].toFixed(3)}`).join("\n");
+  tip.textContent = txt;
+  tip.style.display = "block";
+  tip.style.left = Math.min(mx + 16, W - 190) + "px";
+  tip.style.top = Math.min(my + 10, H - 40 - 16 * net.sizes[Math.max(0, n.l - 1)]) + "px";
+});
+cv.addEventListener("mouseleave", () => { hover = null; $("tip").style.display = "none"; });
+
+// =====================================================================
+// 5) Decision map + loss chart
+// =====================================================================
+const mctx = $("map").getContext("2d");
+const mapImg = mctx.createImageData(60, 60);
+const off = document.createElement("canvas"); off.width = off.height = 60;
+function drawMap() {
+  for (let py = 0; py < 60; py++) for (let px = 0; px < 60; px++) {
+    const p = net.predict([px / 59 * 2 - 1, 1 - py / 59 * 2]);
+    const k = (py * 60 + px) * 4;
+    // cyan (1) <-> orange (0), dim
+    mapImg.data[k]     = (255 * (1 - p) + 62 * p) * 0.35;
+    mapImg.data[k + 1] = (138 * (1 - p) + 230 * p) * 0.35;
+    mapImg.data[k + 2] = (61 * (1 - p) + 255 * p) * 0.35;
+    mapImg.data[k + 3] = 255;
+  }
+  off.getContext("2d").putImageData(mapImg, 0, 0);
+  mctx.imageSmoothingEnabled = true;
+  mctx.drawImage(off, 0, 0, 300, 300);
+  for (const { x, y } of data) {
+    mctx.fillStyle = y ? "#3ee6ff" : "#ff8a3d";
+    mctx.beginPath(); mctx.arc((x[0] + 1) * 150, (1 - x[1]) * 150, 2.6, 0, Math.PI * 2); mctx.fill();
+  }
+}
+
+const cctx = $("chart").getContext("2d");
+function drawChart() {
+  cctx.clearRect(0, 0, 300, 110);
+  if (history.length < 2) return;
+  const max = Math.max(...history, 0.01);
+  cctx.strokeStyle = "#3ee6ff"; cctx.lineWidth = 1.5; cctx.beginPath();
+  history.forEach((v, i) => {
+    const x = 6 + i / (history.length - 1) * 288, y = 104 - v / max * 96;
+    i ? cctx.lineTo(x, y) : cctx.moveTo(x, y);
+  });
+  cctx.stroke();
+}
+
+// =====================================================================
+// 6) Main loop
+// =====================================================================
+function frame(now) {
+  if (running) trainSteps(3);
+  drawNet(now);
+  if (Math.floor(now / 100) % 2 === 0 || !running) { drawMap(); drawChart(); }
+  $("epoch").textContent = epoch;
+  $("loss").textContent = isNaN(last.loss) ? "-" : last.loss.toFixed(3);
+  $("acc").textContent = isNaN(last.acc) ? "-" : Math.round(last.acc * 100) + "%";
+  requestAnimationFrame(frame);
+}
+
+reset();
+resize();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
